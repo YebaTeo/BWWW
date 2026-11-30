@@ -11,6 +11,8 @@ import Foundation
     private(set) var treeTapCounts: [Int: Int] = [:]
     private(set) var struckTree: Int?
     private(set) var swingCount = 0
+    private(set) var lastSlashDirection = CGVector(dx: -1, dy: 0.15)
+    private(set) var lastChopWasFinishing = false
     private(set) var isDemonstrating = false
     let scene = NgahumaScene()
     @ObservationIgnored private var demoTask: Task<Void, Never>?
@@ -34,7 +36,10 @@ import Foundation
             guard let self, self.stage == .entering else { return }
             self.stage = .clearing
         }
-        scene.onTreeTapped = { [weak self] index in self?.collect(index) }
+        scene.onTreeTapped = { [weak self] index in
+            guard let self else { return }
+            self.collect(index, direction: self.scene.lastSlashDirection)
+        }
         scene.onIgnitionRequested = { [weak self] index in self?.burn(startingAt: index) }
         scene.onFireSettled = { [weak self] in self?.finishBurn() }
     }
@@ -53,32 +58,37 @@ import Foundation
         if visible { startLookMotion() }
     }
 
-    func collect(_ index: Int) {
+    func collect(_ index: Int, direction: CGVector = CGVector(dx: -1, dy: 0.15)) {
         guard !isDemonstrating else { return }
-        cutTree(index)
+        cutTree(index, direction: direction)
     }
 
     func clearStruckTree() {
         struckTree = nil
     }
 
-    private func cutTree(_ index: Int) {
+    private func cutTree(_ index: Int, direction: CGVector = CGVector(dx: -1, dy: 0.15)) {
         guard session.isActive, stage == .clearing, (0..<NarawasViewModel.treeCount).contains(index),
               !collected.contains(index) else { return }
-        struckTree = index
-        swingCount += 1
+        let length = hypot(direction.dx, direction.dy)
+        lastSlashDirection = length > 0.01
+            ? CGVector(dx: direction.dx / length, dy: direction.dy / length)
+            : CGVector(dx: -1, dy: 0.15)
         let tapCount = (treeTapCounts[index] ?? 0) + 1
         treeTapCounts[index] = tapCount
+        lastChopWasFinishing = tapCount >= Self.tapsPerTree
+        struckTree = index
+        swingCount += 1
         ActivityAudio.shared.play(.cut)
 
         if tapCount < Self.tapsPerTree {
-            scene.animateChop(index, tapCount: tapCount, requiredTaps: Self.tapsPerTree)
+            scene.animateChop(index, tapCount: tapCount, requiredTaps: Self.tapsPerTree, slashDirection: lastSlashDirection)
             session.feedback = "Pohon \(index + 1) ditebas (\(tapCount)/\(Self.tapsPerTree) tebasan)."
             return
         }
 
         collected.insert(index)
-        scene.animateCut(index)
+        scene.animateCut(index, slashDirection: lastSlashDirection)
         session.feedback = "\(collected.count) dari \(Self.treeCount) pohon pada ilustrasi telah ditebang."
         if collected.count == NarawasViewModel.treeCount { stage = .prepared }
     }

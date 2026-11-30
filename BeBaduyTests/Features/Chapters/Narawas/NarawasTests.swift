@@ -58,4 +58,22 @@ import XCTest
         XCTAssertEqual(vm.stage, .complete)
         XCTAssertEqual(vm.session.outcome, .performed)
     }
+
+    func testSlashDirectionTracksSwipeOrigin() async {
+        let vm = NarawasViewModel()
+        vm.start()
+        await vm.scene.prepareAssets()
+        XCTAssertEqual(vm.stage, .clearing)
+
+        vm.collect(0, direction: CGVector(dx: 30, dy: 40))
+        XCTAssertEqual(vm.lastSlashDirection.dx, 0.6, accuracy: 0.001)
+        XCTAssertEqual(vm.lastSlashDirection.dy, 0.8, accuracy: 0.001)
+
+        vm.collect(0, direction: CGVector(dx: -40, dy: -30))
+        XCTAssertEqual(vm.lastSlashDirection.dx, -0.8, accuracy: 0.001)
+        XCTAssertEqual(vm.lastSlashDirection.dy, -0.6, accuracy: 0.001)
+
+        vm.collect(0, direction: .zero)
+        XCTAssertLessThan(vm.lastSlashDirection.dx, 0)
+    }
 }

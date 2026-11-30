@@ -11,7 +11,6 @@ struct NarawasView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     private let orange = Color(red: 1, green: 0.65, blue: 0.25)
 
     init(journey: JourneyViewModel, motion: any MotionProviding, preparedModel: NarawasViewModel? = nil, advance: @escaping () -> Void) {
@@ -29,15 +28,25 @@ struct NarawasView: View {
                 .allowsHitTesting(message == nil && model.session.isActive)
                 .accessibilityHidden(message != nil || !model.session.isActive)
                 .accessibilityIdentifier("narawas.field")
-            if model.swingCount > 0, !reduceMotion {
+            if !reduceMotion && !isLoading {
                 TimelineView(.animation(minimumInterval: 1.0 / 60, paused: model.struckTree == nil || scenePhase != .active)) { _ in
                     let point = model.struckTree.flatMap { model.scene.projectedTreeChopPoint(at: $0) }
-                    let visible = point != nil && scenePhase == .active
-                    Golok3DView(isVisible: visible, swingCount: model.swingCount)
-                        .frame(width: 300, height: 300)
-                        .position(x: point?.x ?? 0, y: (point?.y ?? 0) - 24)
-                        .opacity(visible ? 1 : 0)
+                    let visible = point != nil && model.swingCount > 0 && scenePhase == .active
+                    let fromLeft = model.lastSlashDirection.dx > 0
+                    Golok3DView(
+                        isVisible: visible,
+                        swingCount: model.swingCount,
+                        slashDirection: model.lastSlashDirection,
+                        isFinishingBlow: model.lastChopWasFinishing
+                    )
+                    .frame(width: 360, height: 380)
+                    .scaleEffect(x: fromLeft ? -1 : 1, y: 1)
+                    .animation(nil, value: fromLeft)
+                    .position(x: point?.x ?? 0, y: point?.y ?? 0)
+                    .opacity(visible ? 1 : 0)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
                 .allowsHitTesting(false)
             }
             if model.scene.assetError != nil && isLoading == false {
@@ -103,7 +112,7 @@ struct NarawasView: View {
         .onChange(of: scenePhase) { _, value in model.setVisible(value == .active && message != .explanation) }
         .task(id: model.swingCount) {
             guard model.struckTree != nil else { return }
-            do { try await Task.sleep(for: .milliseconds(550)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(620)) } catch { return }
             model.clearStruckTree()
         }
         .onDisappear { model.setVisible(false); ActivityAudio.shared.stop() }
@@ -207,26 +216,6 @@ struct NarawasView: View {
                             .accessibilityLabel("Progres pembakaran")
                     }
                     motionHint
-                }
-                if model.stage == .clearing || model.stage == .prepared || model.stage == .burning {
-                    if !model.motionActive || voiceOverEnabled {
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 8) {
-                                ForEach(0..<NarawasViewModel.treeCount, id: \.self) { index in
-                                    let available = model.stage == .clearing
-                                        ? !model.collected.contains(index) : !model.ignited.contains(index)
-                                    Button(model.stage == .clearing ? "Tebang pohon \(index + 1)" : "Nyalakan petak \(index + 1)") {
-                                        if model.stage == .clearing { model.collect(index) }
-                                        else { model.burn(startingAt: index) }
-                                    }
-                                    .disabled(!available)
-                                    .font(.caption.weight(.semibold))
-                                    .padding(9)
-                                    .background(.brown.opacity(0.85), in: Capsule())
-                                }
-                            }
-                        }
-                    }
                 }
                 if allLit {
                     ActivityAcknowledgement(title: "Tampilkan kondisi setelah api reda", identifier: "narawas.finishBurn",

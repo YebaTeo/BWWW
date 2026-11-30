@@ -101,7 +101,12 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
     @ObservationIgnored private var ngoredFieldPresented = false
     @ObservationIgnored private var treeChopStartTimes: [Int: Double] = [:]
     @ObservationIgnored private var treeChopProgress: [Int: Float] = [:]
+    @ObservationIgnored private var treeChopRecoilSign: [Int: Float] = [:]
     @ObservationIgnored private var treeCutStartTimes: [Int: Double] = [:]
+    @ObservationIgnored private var cameraImpactStartTime: Double?
+    @ObservationIgnored private var cameraImpactSign: Float = 1
+    @ObservationIgnored private var cameraImpactStrength: Float = 0
+    @ObservationIgnored private var impactTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var crackedTrees = Set<Int>()
     @ObservationIgnored private var fallingSoundTrees = Set<Int>()
     @ObservationIgnored private var impactedTrees = Set<Int>()
@@ -135,11 +140,12 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
     @ObservationIgnored private var pan: UIPanGestureRecognizer?
     @ObservationIgnored private var swipeAnchorPoint: CGPoint = .zero
     @ObservationIgnored private var lastSwipePoint: CGPoint = .zero
-    @ObservationIgnored private var lastSlashDirection: CGVector = .zero
+    @ObservationIgnored private(set) var lastSlashDirection: CGVector = .zero
     @ObservationIgnored private var slashedInCurrentStroke = false
     @ObservationIgnored private(set) var motionOrientation = simd_quatf(angle: 0, axis: [0, 1, 0])
     @ObservationIgnored private var motionReference = simd_quatf(angle: 0, axis: [0, 1, 0])
     private let feedback = UIImpactFeedbackGenerator(style: .medium)
+    private let heavyFeedback = UIImpactFeedbackGenerator(style: .heavy)
 
     private let soilY: Float = 0.038
     private static let arHalfTurn: Float = .pi / 2
@@ -223,6 +229,7 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
         view.addGestureRecognizer(pan)
         self.pan = pan
         feedback.prepare()
+        heavyFeedback.prepare()
         visibleTargetFeedback.prepare()
         startDisplayLink()
         if materials != nil && !prepared {
@@ -248,7 +255,7 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
 
     private func configureCamera() {
         let camera = SCNCamera()
-        camera.fieldOfView = 42
+        camera.fieldOfView = 54
         camera.zNear = 0.02
         camera.zFar = 40.0
         // Match HomeView's exact HDR exposure, whitePoint, SSAO, and bloom (SceneKitCropView lines 245-254)
@@ -334,10 +341,13 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
         ashRoot.childNodes.forEach { $0.removeFromParentNode() }
 
         clearGolokSwing()
+        cancelImpactTasks()
         treeEntries.removeAll()
         treeChopStartTimes.removeAll()
         treeChopProgress.removeAll()
+        treeChopRecoilSign.removeAll()
         treeCutStartTimes.removeAll()
+        cameraImpactStartTime = nil
         crackedTrees.removeAll()
         fallingSoundTrees.removeAll()
         impactedTrees.removeAll()
@@ -577,9 +587,9 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
 
         // Keep all three interactive trees inside the camera's forward half-turn.
         let placements: [(angle: Float, distance: Float, yawOffset: Float, scale: Float)] = [
-            (0, 1.84, -0.06, 2.25),
-            (1.10, 1.86, -0.09, 2.15),
-            (-1.10, 1.85, -0.08, 2.20)
+            (0, 1.78, -0.06, 2.25),
+            (1.10, 1.80, -0.09, 2.15),
+            (-1.10, 1.79, -0.08, 2.20)
         ]
 
         let sharedUpperTreeGeo = makeTreeSectionGeometry(from: materials.treeTexture, startRow: 6, endRow: 40, includeWind: true)
@@ -1900,31 +1910,103 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
         swing.runAction(.sequence([strike, .wait(duration: 0.12), recovery, .hide()]), forKey: "golokSwing")
     }
 
-    func animateChop(_ index: Int, tapCount: Int, requiredTaps: Int) {
+    func animateChop(
+        _ index: Int,
+        tapCount: Int,
+        requiredTaps: Int,
+        slashDirection: CGVector = CGVector(dx: -1, dy: 0)
+    ) {
         let chopFraction = Float(tapCount) / Float(max(1, requiredTaps))
         treeChopProgress[index] = chopFraction
-        treeChopStartTimes[index] = CACurrentMediaTime()
-        feedback.impactOccurred(intensity: min(1.0, 0.45 + 0.10 * CGFloat(tapCount)))
+        // Swipe right-to-left (dx <= 0) pushes the trunk top left (+Z); left-to-right pushes it right (-Z).
+        let recoilSign: Float = slashDirection.dx > 0 ? -1 : 1
+        treeChopRecoilSign[index] = recoilSign
 
-        if !reduceMotion, treeEntries.indices.contains(index) {
-            let entry = treeEntries[index]
-            let cutWorldPos = SCNVector3(
-                entry.worldBasePosition.x,
-                soilY + entry.pivotOrigin.y,
-                entry.worldBasePosition.z
-            )
-            emitCutSplinters(at: cutWorldPos)
+        // Stage 1 haptic: crisp initial swipe-release snap; Stage 2 fires heavy impact thud right when blade bites bark.
+        feedback.impactOccurred(intensity: 0.36)
+        heavyFeedback.prepare()
+
+        if reduceMotion {
+            treeChopStartTimes[index] = CACurrentMediaTime()
+            return
+        }
+
+        scheduleImpact(after: 0.145) { [weak self] in
+            guard let self, !self.suspended else { return }
+            self.treeChopStartTimes[index] = CACurrentMediaTime()
+            self.heavyFeedback.impactOccurred(intensity: min(1.0, 0.68 + 0.10 * CGFloat(tapCount)))
+            self.triggerCameraImpact(sign: recoilSign, strength: 0.0042 + 0.0008 * Float(tapCount))
+            if self.treeEntries.indices.contains(index) {
+                let entry = self.treeEntries[index]
+                let cutWorldPos = SCNVector3(
+                    entry.worldBasePosition.x,
+                    self.soilY + entry.pivotOrigin.y,
+                    entry.worldBasePosition.z
+                )
+                self.emitCutSplinters(at: cutWorldPos)
+            }
         }
     }
 
-    func animateCut(_ index: Int) {
+    func animateCut(_ index: Int, slashDirection: CGVector = CGVector(dx: -1, dy: 0)) {
         treeChopProgress[index] = 1.0
-        feedback.impactOccurred(intensity: 0.85)
-        treeCutStartTimes[index] = CACurrentMediaTime()
+        let recoilSign: Float = slashDirection.dx > 0 ? -1 : 1
+        treeChopRecoilSign[index] = recoilSign
+        feedback.impactOccurred(intensity: 0.45)
+        heavyFeedback.prepare()
 
-        if reduceMotion, treeEntries.indices.contains(index) {
-            applyTreeFallState(index: index, fallT: 1.0)
+        if reduceMotion {
+            treeCutStartTimes[index] = CACurrentMediaTime()
+            if treeEntries.indices.contains(index) {
+                applyTreeFallState(index: index, fallT: 1.0)
+            }
+            return
         }
+
+        // Start tree split cleanly as the finishing blow strikes the trunk.
+        treeCutStartTimes[index] = CACurrentMediaTime() + 0.135
+        scheduleImpact(after: 0.145) { [weak self] in
+            guard let self, !self.suspended else { return }
+            self.heavyFeedback.impactOccurred(intensity: 1.0)
+            self.triggerCameraImpact(sign: recoilSign, strength: 0.0068)
+        }
+    }
+
+    private func scheduleImpact(after delay: TimeInterval, action: @escaping @MainActor () -> Void) {
+        let task = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(Int(delay * 1000))) } catch { return }
+            guard !Task.isCancelled else { return }
+            action()
+            self?.impactTasks.removeAll { $0.isCancelled }
+        }
+        impactTasks.append(task)
+    }
+
+    private func cancelImpactTasks() {
+        for task in impactTasks { task.cancel() }
+        impactTasks.removeAll()
+    }
+
+    private func triggerCameraImpact(sign: Float, strength: Float) {
+        guard !reduceMotion else { return }
+        cameraImpactStartTime = CACurrentMediaTime()
+        cameraImpactSign = sign
+        cameraImpactStrength = strength
+    }
+
+    private func currentCameraImpactQuat() -> simd_quatf {
+        guard !reduceMotion, let start = cameraImpactStartTime else {
+            return simd_quatf(angle: 0, axis: [0, 1, 0])
+        }
+        let dt = Float(max(0, CACurrentMediaTime() - start))
+        guard dt < 0.16 else {
+            cameraImpactStartTime = nil
+            return simd_quatf(angle: 0, axis: [0, 1, 0])
+        }
+        let wave = sin(dt * 48) * exp(-dt * 24) * cameraImpactStrength
+        let yawPunch = simd_quatf(angle: wave * cameraImpactSign, axis: [0, 1, 0])
+        let rollPunch = simd_quatf(angle: wave * 0.65 * cameraImpactSign, axis: [0, 0, 1])
+        return yawPunch * rollPunch
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -1944,9 +2026,9 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
             slashedInCurrentStroke = false
 
         case .changed:
-            let dx = currentPoint.x - swipeAnchorPoint.x
-            let dy = currentPoint.y - swipeAnchorPoint.y
-            let distFromAnchor = hypot(dx, dy)
+            var dx = currentPoint.x - swipeAnchorPoint.x
+            var dy = currentPoint.y - swipeAnchorPoint.y
+            var distFromAnchor = hypot(dx, dy)
 
             if slashedInCurrentStroke {
                 let stepDx = currentPoint.x - lastSwipePoint.x
@@ -1955,6 +2037,9 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
                 if dot < -2.0 && distFromAnchor >= 22 {
                     slashedInCurrentStroke = false
                     swipeAnchorPoint = lastSwipePoint
+                    dx = currentPoint.x - swipeAnchorPoint.x
+                    dy = currentPoint.y - swipeAnchorPoint.y
+                    distFromAnchor = hypot(dx, dy)
                 }
             }
 
@@ -2183,9 +2268,10 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
 
     private func updatePreviewCamera(fixedPosition: Bool = false) {
         let downwardPitch: Float = ngoredFieldPresented ? -0.18 : -0.14
+        let impactQuat = currentCameraImpactQuat()
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
-        cameraNode.simdOrientation = motionOrientation * simd_quatf(angle: downwardPitch, axis: [1, 0, 0])
+        cameraNode.simdOrientation = motionOrientation * simd_quatf(angle: downwardPitch, axis: [1, 0, 0]) * impactQuat
 
         let forward = motionOrientation.act(SIMD3<Float>(0, 0, -1))
         let parallaxOffset = SIMD3<Float>(-forward.x * 0.14, 0, -forward.z * 0.10)
@@ -2255,6 +2341,9 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
         let now = CACurrentMediaTime()
 
         // 1. Update HomeView tree wind shader & individual falling animations (Narawas only)
+        if cameraImpactStartTime != nil {
+            updatePreviewCamera()
+        }
         if !ngoredFieldPresented && stage != .complete {
             for index in treeEntries.indices where !charredPatches.contains(index) {
                 let fallT: Float
@@ -2491,25 +2580,32 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
 
         let angle: Float
         let descent: Float
+        var directionalRecoilZ: Float = 0
+        var recoilPitchX: Float = 0
         if fallT <= 0.0001 {
             descent = 0
-            var chopVibration: Float = 0
             if !reduceMotion, let chopStart = treeChopStartTimes[index] {
                 let dt = Float(max(0, CACurrentMediaTime() - chopStart))
-                if dt < 0.28 {
-                    chopVibration = sin(dt * 44.0) * exp(-dt * 14.0) * 0.048
+                if dt < 0.42 {
+                    let recoilSign = treeChopRecoilSign[index] ?? 1
+                    let kickStrength = 0.088 + chopProgress * 0.036
+                    // Sharp initial whip away from the chopped side followed by springy hardwood shudder.
+                    let whip = exp(-dt * 9.0) * sin(min(.pi, dt * 28.0))
+                    let shudder = sin(dt * 36.0) * exp(-dt * 10.5) * 0.52
+                    directionalRecoilZ = recoilSign * (whip * 0.72 + shudder) * kickStrength
+                    recoilPitchX = abs(whip) * 0.018
                 }
             }
-            angle = chopProgress * 0.032 + chopVibration
+            angle = chopProgress * 0.042
         } else {
-            let baseTilt: Float = 0.032
-            let release = max(baseTilt, smoothstep(0, 0.10, fallT) * 0.042)
+            let baseTilt: Float = 0.042
+            let release = max(baseTilt, smoothstep(0, 0.10, fallT) * 0.052)
             descent = max(0, min(1, (fallT - 0.10) / (contactTime - 0.10)))
             angle = release + (groundAngle - release) * descent * descent
         }
 
-        trunk.eulerAngles.x = angle * 0.34
-        trunk.eulerAngles.z = -angle * 0.94 * entry.fallDirection
+        trunk.eulerAngles.x = angle * 0.34 + recoilPitchX
+        trunk.eulerAngles.z = -angle * 0.94 * entry.fallDirection + directionalRecoilZ
         trunk.position = entry.pivotOrigin
 
         // Fade only the fallen upper trunk after ground impact while keeping
@@ -2672,6 +2768,8 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
         view?.rendersContinuously = !value
         updateWindState()
         if value {
+            cancelImpactTasks()
+            cameraImpactStartTime = nil
             clearGolokSwing()
             setFireVolume(0)
         }
@@ -2681,6 +2779,8 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
         onCameraUpdated = nil
         clearLookEdge()
         edgeImpact = nil
+        cancelImpactTasks()
+        cameraImpactStartTime = nil
         clearGolokSwing()
         ngoredCycleFrame = nil
         ngoredCycleCompletion = nil
