@@ -2214,8 +2214,12 @@ final class HomeSceneRenderer: NSObject {
         granaryRoot.addChildNode(leuitLadderRoot)
 
         // Reuse the same bound rice that hangs on the Ngalantai bamboo rack.
+        // Center the hanging bundle around the carry node's origin so its
+        // drooping panicles stay aligned above the ladder instead of clipping beneath it.
         if storageHangingBundles.count > 1 {
             let carriedRice = storageHangingBundles[1].clone()
+            carriedRice.position = SCNVector3(0, 0.13, 0)
+            carriedRice.eulerAngles = SCNVector3(0, 0.35, 0)
             carriedRice.enumerateChildNodes { node, _ in
                 guard let geometry = node.geometry else { return }
                 geometry.materials = geometry.materials.map { source in
@@ -3496,13 +3500,37 @@ final class HomeSceneRenderer: NSObject {
             let ladderFootY = granaryDoorLocal.y - h * 0.66
             let ladderFootZ = granaryDoorLocal.z + h * 0.53
             let ladderTopZ = granaryDoorLocal.z + h * 0.04
+            let ladderRise = granaryDoorLocal.y - ladderFootY
+            let ladderRun = ladderFootZ - ladderTopZ
+            let slopeAngle = atan2(ladderRun, ladderRise)
+            let normalY = sin(slopeAngle)
+            let normalZ = cos(slopeAngle)
+            // Start the rice sheaf resting on the right-side yard away from the ladder,
+            // then lift it smoothly onto the upper-front face of the bamboo rungs as it climbs.
+            let approach = smoothstep(0, 0.24, climb)
+            let ladderClimb = smoothstep(0.18, 1, climb)
+            let rungPosition: Float = 0.16 + 0.84 * ladderClimb
+            let stepLift = approach * abs(sin(ladderClimb * .pi * 6)) * h * 0.014 * (1 - entering)
+            let surfaceClearance = h * 0.15 * (1 - smoothstep(0, 0.45, entering)) + stepLift
+            let startX = granaryDoorLocal.x + h * 0.26
+            let startY = ladderFootY + h * 0.14
+            let startZ = ladderFootZ + h * 0.12
+            let ladderTargetX = granaryDoorLocal.x
+            let ladderTargetY = ladderFootY + rungPosition * ladderRise + surfaceClearance * normalY
+            let ladderTargetZ = ladderFootZ - rungPosition * ladderRun + surfaceClearance * normalZ - entering * h * 0.20
+            let liftArc = sin(approach * .pi) * h * 0.05
             leuitCarrySheaf.position = SCNVector3(
-                granaryDoorLocal.x,
-                ladderFootY + climb * (granaryDoorLocal.y - ladderFootY),
-                ladderFootZ + climb * (ladderTopZ - ladderFootZ) + h * (0.02 - entering * 0.19)
+                startX + (ladderTargetX - startX) * approach,
+                startY + (ladderTargetY - startY) * approach + liftArc,
+                startZ + (ladderTargetZ - startZ) * approach
             )
-            leuitCarrySheaf.eulerAngles = SCNVector3(0, 0.48, -0.18 * (1 - climb))
-            let sheafScale = 1.20 - 0.30 * climb - 0.20 * entering
+            let ladderPitch = -slopeAngle * (1 - entering * 0.65)
+            leuitCarrySheaf.eulerAngles = SCNVector3(
+                0.06 * (1 - approach) + ladderPitch * approach,
+                0,
+                -0.18 * (1 - approach) - 0.04 * approach * (1 - ladderClimb)
+            )
+            let sheafScale = 1.12 - 0.26 * ladderClimb - 0.22 * entering
             leuitCarrySheaf.scale = SCNVector3(sheafScale, sheafScale, sheafScale)
             leuitCarrySheaf.opacity = CGFloat(1 - smoothstep(0.55, 1, entering))
         }
