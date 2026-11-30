@@ -10,7 +10,7 @@ import Foundation
     private var visible = false
     private var initialRainStartedAt = Date()
     private var initialRainPending = false
-    private var initialRainRunning = false
+    private(set) var initialRainRunning = false
     private var motionAllowed = true
     var needsTouchTargets: Bool { !motionAllowed || !lookSession.isAvailable }
 

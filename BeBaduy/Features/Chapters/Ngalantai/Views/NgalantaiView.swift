@@ -22,6 +22,7 @@ struct NgalantaiView: View {
             description: { ReflectionText(content: PhaseContent.content(for: .ngalantai)) })
             .background {
                 HarvestOrientation(allowsLandscape: chapterVisible && model.allowsLandscape && model.session.isActive,
+                    locksLandscape: chapterVisible && model.step == .balancing && model.session.isActive,
                     returnToPortrait: model.step == .awaitingPortrait,
                     onChange: model.orientationChanged)
                     .allowsHitTesting(false).accessibilityHidden(true)

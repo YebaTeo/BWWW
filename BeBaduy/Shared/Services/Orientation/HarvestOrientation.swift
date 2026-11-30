@@ -4,10 +4,11 @@ import UIKit
 @MainActor
 final class HarvestOrientationDelegate: NSObject, UIApplicationDelegate {
     static weak var landscapeScene: UIWindowScene?
+    static var locksLandscape = false
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         if let scene = window?.windowScene, scene === Self.landscapeScene {
-            return .allButUpsideDown
+            return Self.locksLandscape ? .landscape : .allButUpsideDown
         }
         return .portrait
     }
@@ -16,6 +17,7 @@ final class HarvestOrientationDelegate: NSObject, UIApplicationDelegate {
 /// Observes the interface orientation of the window actually presenting Mipit.
 struct HarvestOrientation: UIViewControllerRepresentable {
     let allowsLandscape: Bool
+    var locksLandscape = false
     let returnToPortrait: Bool
     let onChange: (Int) -> Void
 
@@ -35,6 +37,7 @@ struct HarvestOrientation: UIViewControllerRepresentable {
         var configuration: HarvestOrientation?
         private weak var scene: UIWindowScene?
         private var allowed = false
+        private var lockedLandscape = false
         private var requestedPortrait = false
         private var updateQueued = false
 
@@ -69,9 +72,11 @@ struct HarvestOrientation: UIViewControllerRepresentable {
             guard let configuration, let scene = view.window?.windowScene else { return }
             self.scene = scene
             let leavingLandscape = allowed && !configuration.allowsLandscape
-            if allowed != configuration.allowsLandscape {
+            if allowed != configuration.allowsLandscape || lockedLandscape != configuration.locksLandscape {
                 allowed = configuration.allowsLandscape
+                lockedLandscape = configuration.locksLandscape
                 HarvestOrientationDelegate.landscapeScene = allowed ? scene : nil
+                HarvestOrientationDelegate.locksLandscape = allowed && lockedLandscape
                 view.window?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
             }
             if (configuration.returnToPortrait || leavingLandscape) && !requestedPortrait {
@@ -87,7 +92,9 @@ struct HarvestOrientation: UIViewControllerRepresentable {
         func restorePortrait() {
             guard let scene, scene === HarvestOrientationDelegate.landscapeScene || allowed else { return }
             allowed = false
+            lockedLandscape = false
             HarvestOrientationDelegate.landscapeScene = nil
+            HarvestOrientationDelegate.locksLandscape = false
             requestPortrait(in: scene)
         }
 

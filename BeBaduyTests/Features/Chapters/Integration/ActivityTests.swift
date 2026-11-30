@@ -21,6 +21,27 @@ import XCTest
         XCTAssertEqual(completions, 1)
     }
 
+    func testNgoredFastForwardAcceleratesRemainingTimeAndResetsForNextRound() {
+        let scene = NgahumaScene()
+        var completions = 0
+        scene.animateNgoredDayNight(cycles: 3, duration: 12, growthFrom: 0.18, growthTo: 0.5) {
+            completions += 1
+        }
+        scene.advanceNgoredDayNight(by: 3)
+        scene.ngoredFastForward = true
+        scene.advanceNgoredDayNight(by: 2)
+        XCTAssertEqual(completions, 0)
+        scene.advanceNgoredDayNight(by: 1)
+        XCTAssertEqual(completions, 1)
+
+        scene.animateNgoredDayNight(cycles: 3, duration: 12, growthFrom: 0.5, growthTo: 1) {
+            completions += 1
+        }
+        XCTAssertFalse(scene.ngoredFastForward)
+        scene.advanceNgoredDayNight(by: 4)
+        XCTAssertEqual(completions, 1)
+    }
+
     func testNgoredDaytimeCancelsPreviousCycleCompletion() {
         let scene = NgahumaScene()
         var completions = 0
@@ -119,7 +140,7 @@ import XCTest
         vm.tick(0.1)
         XCTAssertEqual(vm.steadyTime, 0)
         vm.resume()
-        for _ in 0..<69 { vm.centerBalance(); vm.tick(0.1) }
+        for _ in 0..<49 { vm.centerBalance(); vm.tick(0.1) }
         XCTAssertEqual(vm.step, .balancing)
         vm.centerBalance()
         vm.tick(0.1)
@@ -167,9 +188,26 @@ import XCTest
         vm.orientationChanged(1)
         vm.beginBalance()
         vm.setBalance(0)
-        for _ in 0..<50 { vm.tick(0.1) }
-        XCTAssertEqual(vm.step, .balancing)
-        XCTAssertLessThan(vm.steadyTime, NgalantaiViewModel.requiredSteadyTime)
+        // Several minutes of centered or fixed-angle input must never complete the round.
+        for fixedTilt in [0.0, 0.15, 0.22, -0.32] {
+            vm.setBalance(fixedTilt)
+            for _ in 0..<1200 { vm.tick(0.1) }
+            XCTAssertEqual(vm.step, .balancing)
+        }
+        // A brief slip (> 1s) drains progress gradually rather than wiping all accumulated steady time to zero.
+        vm.start()
+        vm.orientationChanged(1)
+        vm.beginBalance()
+        for _ in 0..<25 { vm.centerBalance(); vm.tick(0.1) }
+        let beforeSlip = vm.steadyTime
+        XCTAssertEqual(beforeSlip, 2.5, accuracy: 0.001)
+        vm.setBalance(0.9)
+        for _ in 0..<14 { vm.tick(0.1) }
+        XCTAssertGreaterThan(vm.steadyTime, 1.0)
+        XCTAssertLessThan(vm.steadyTime, beforeSlip)
+        for _ in 0..<50 { vm.centerBalance(); vm.tick(0.1) }
+        XCTAssertEqual(vm.step, .awaitingPortrait)
+        vm.suspend()
     }
 
     func testLeuitCompletesOnlyAfterLadderPlacement() {

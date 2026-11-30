@@ -27,12 +27,27 @@ struct NgalantaiActivityView: View {
                 }
             case .balanceInstructions:
                 ActivityCardLayout(placement: .middle) {
-                    ActivityCardPanel {
-                        ActivityCardHeading("Jaga keseimbangan Lantaian bambu!")
-                        Text("Goyangkan ponselmu ke kiri dan kanan agar pocong tidak terjatuh.")
+                    VStack(spacing: 24) {
+                        NgalantaiTiltMotionGlyph()
+                            .frame(height: 76)
+                            .accessibilityHidden(true)
+
+                        Text("Miringkan ponselmu ke kiri dan kanan untuk menjaga keseimbangan lantaian bambu.")
+                            .font(.title3)
+                            .foregroundStyle(AppTheme.cream)
+                            .multilineTextAlignment(.center)
+                            .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
+                            .accessibilityIdentifier("ngalantai.motion.tutorial")
                     }
+                    .frame(maxWidth: 440)
+                    .padding(.horizontal, 24)
+                    .allowsHitTesting(false)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("activity.navigation.card")
+
                     ActivityAcknowledgement(title: "Mulai menjaga keseimbangan", identifier: "ngalantai.balance.continue",
                                             action: model.beginBalance)
+                        .padding(.top, 8)
                 }
             case .balancing:
                 ActivityCardLayout(placement: .bottom) {
@@ -75,6 +90,13 @@ struct NgalantaiActivityView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            if model.step == .balanceInstructions {
+                Color.black.opacity(0.24)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+        }
         .disabled(model.isDemonstrating)
         .sensoryFeedback(.success, trigger: model.step) { previous, current in
             previous == .balancing && current == .awaitingPortrait
@@ -85,5 +107,55 @@ struct NgalantaiActivityView: View {
         Button("Ratakkan bambu", action: model.centerBalance)
             .frame(minHeight: 44)
             .accessibilityIdentifier("ngalantai.balance.center")
+    }
+}
+
+/// Floating left-to-right tilting phone cue styled to match Ngaseuk's minimal motion tutorial.
+private struct NgalantaiTiltMotionGlyph: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var startDate = Date()
+
+    var body: some View {
+        if reduceMotion {
+            ZStack {
+                Image(systemName: "iphone.landscape")
+                    .rotationEffect(.degrees(-14))
+                    .offset(x: -16, y: 2)
+                    .opacity(0.28)
+                Image(systemName: "iphone.landscape")
+                    .rotationEffect(.degrees(14))
+                    .offset(x: 16, y: 2)
+                    .opacity(0.28)
+                Image(systemName: "iphone.landscape")
+            }
+            .font(.system(size: 56, weight: .semibold))
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+        } else {
+            TimelineView(.animation) { timeline in
+                let elapsed = timeline.date.timeIntervalSince(startDate)
+                let angularVelocity = (2 * .pi) / 2.2
+                let primary = sin(elapsed * angularVelocity)
+                let nearTrail = sin((elapsed - 0.16) * angularVelocity)
+                let farTrail = sin((elapsed - 0.32) * angularVelocity)
+
+                ZStack {
+                    phoneSilhouette(phase: farTrail)
+                        .opacity(0.14)
+                    phoneSilhouette(phase: nearTrail)
+                        .opacity(0.30)
+                    phoneSilhouette(phase: primary)
+                }
+                .font(.system(size: 56, weight: .semibold))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+            }
+        }
+    }
+
+    private func phoneSilhouette(phase: Double) -> some View {
+        Image(systemName: "iphone.landscape")
+            .rotationEffect(.degrees(phase * 16))
+            .offset(x: phase * 18, y: abs(phase) * 2)
     }
 }

@@ -939,9 +939,27 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
+    @ObservationIgnored private var standingWeedMaterial: SCNMaterial?
+
     private func buildNgoredWeeds(using materials: NgahumaMaterials) {
         ngoredWeedRoots.removeAll()
         ngoredWeedRestPositions.removeAll()
+        let source = materials.grassBladeTexture
+        let rect = CGRect(origin: .zero, size: source.size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = source.scale
+        let texture = rect.isEmpty ? source : UIGraphicsImageRenderer(size: source.size, format: format).image { _ in
+            let mask = source.withTintColor(.systemRed, renderingMode: .alwaysOriginal)
+            let radius = min(rect.width, rect.height) * 0.015
+            for i in 0..<12 {
+                let angle = CGFloat(i) * .pi / 6
+                mask.draw(in: rect.offsetBy(dx: radius * cos(angle), dy: radius * sin(angle)))
+            }
+            source.draw(in: rect)
+        }
+        let highlighted = bladeMaterial(using: materials).copy() as! SCNMaterial
+        highlighted.diffuse.contents = texture
+        standingWeedMaterial = highlighted
         let firstRound = Self.ngoredWeedAngles.map { angle in
             SCNVector3(sin(angle) * 1.12, soilY, -cos(angle) * 1.12)
         }
@@ -962,6 +980,20 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
                          phase: Float(index * 7 + bladeIndex) * 0.31, materials: materials, castsShadow: true)
             }
             ngoredWeedRoots.append(clump)
+            // Each clump changes color independently when struck.
+            var outlinedBladeShapes: [ObjectIdentifier: SCNGeometry] = [:]
+            for blade in clump.childNodes {
+                guard let shape = blade.geometry else { continue }
+                let key = ObjectIdentifier(shape)
+                if let cached = outlinedBladeShapes[key] {
+                    blade.geometry = cached
+                } else {
+                    let outlined = shape.copy() as! SCNGeometry
+                    outlined.materials = [highlighted]
+                    outlinedBladeShapes[key] = outlined
+                    blade.geometry = outlined
+                }
+            }
             ngoredWeedRestPositions.append(center)
         }
     }
@@ -1020,12 +1052,15 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
+    var ngoredFastForward = false
+
     func animateNgoredDayNight(cycles: Int, duration: TimeInterval, growthFrom: Float, growthTo: Float, completion: @escaping () -> Void) {
         ngoredCycleFrame = nil
         ngoredCycleCompletion = nil
         guard cycles > 0, duration > 0 else { completion(); return }
         ngoredMoonRoot?.removeAction(forKey: "ngoredMoonSet")
         ngoredSkyCamera = cameraNode.simdWorldTransform
+        ngoredFastForward = false
         ngoredCycleElapsed = 0
         ngoredCycleDuration = duration
         ngoredCycleCompletion = completion
@@ -1087,7 +1122,7 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
 
     func advanceNgoredDayNight(by delta: TimeInterval) {
         guard !suspended, delta.isFinite, delta > 0, let frame = ngoredCycleFrame else { return }
-        ngoredCycleElapsed = min(ngoredCycleDuration, ngoredCycleElapsed + delta)
+        ngoredCycleElapsed = min(ngoredCycleDuration, ngoredCycleElapsed + delta * (ngoredFastForward ? 3 : 1))
         frame(ngoredCycleElapsed)
         if ngoredCycleElapsed >= ngoredCycleDuration {
             let completion = ngoredCycleCompletion
@@ -1415,6 +1450,7 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
     func uprootNgoredWeed(_ index: Int) {
         guard ngoredWeedRoots.indices.contains(index) else { return }
         let clump = ngoredWeedRoots[index]
+        for blade in clump.childNodes { blade.geometry?.firstMaterial = sharedBladeMaterial }
         uprootedNgoredWeeds.insert(index)
         let rest = ngoredWeedRestPositions[index]
         let right = cameraNode.simdWorldTransform.columns.0
@@ -1449,7 +1485,10 @@ final class NgahumaScene: NSObject, UIGestureRecognizerDelegate {
             clump.scale = SCNVector3(1, 1, 1)
             clump.eulerAngles = SCNVector3Zero
             clump.position = ngoredWeedRestPositions[index]
-            clump.childNodes.forEach { $0.isHidden = false }
+            for blade in clump.childNodes {
+                blade.geometry?.firstMaterial = standingWeedMaterial
+                blade.isHidden = false
+            }
         }
     }
 

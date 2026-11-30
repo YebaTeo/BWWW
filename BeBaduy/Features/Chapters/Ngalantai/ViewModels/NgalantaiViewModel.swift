@@ -18,9 +18,10 @@ import Foundation
     private let motion: any MotionProviding
     private var baseline: Double?
     private var loadShift = 0.0
+    private var timeOutsideTolerance = 0.0
     private var balanceElapsed = 0.0
-    static let balanceTolerance = 0.10
-    static let requiredSteadyTime = 7.0
+    static let balanceTolerance = 0.15
+    static let requiredSteadyTime = 5.0
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var demoTask: Task<Void, Never>?
 
@@ -90,12 +91,16 @@ import Foundation
               seconds.isFinite, seconds > 0 else { return }
         let interval = min(seconds, 0.1)
         balanceElapsed += interval
-        loadShift = 0.15 * sin(balanceElapsed * 2.2)
+        loadShift = 0.30 * sin(balanceElapsed * 1.0)
         balance = min(1, max(-1, controlBalance + loadShift))
         guard abs(balance) < Self.balanceTolerance else {
-            steadyTime = max(0, steadyTime - interval * 0.5)
+            // Brief slips drain gently instead of wiping all progress; sustained imbalance drains faster so holding still cannot win.
+            timeOutsideTolerance += interval
+            let drainRate = timeOutsideTolerance > 1.2 ? 1.5 : 0.5
+            steadyTime = max(0, steadyTime - interval * drainRate)
             return
         }
+        timeOutsideTolerance = 0
         steadyTime = min(Self.requiredSteadyTime, steadyTime + interval)
         if steadyTime >= Self.requiredSteadyTime - 1e-9 { finishBalance() }
     }
@@ -139,8 +144,8 @@ import Foundation
                 self.setBalance(0)
                 return
             }
-            let target = (tilt - (self.baseline ?? tilt)) * 4.5
-            self.setBalance(self.controlBalance + (target - self.controlBalance) * 0.4)
+            let target = (tilt - (self.baseline ?? tilt)) * 2.8
+            self.setBalance(self.controlBalance + (target - self.controlBalance) * 0.30)
         }
     }
 
@@ -153,6 +158,7 @@ import Foundation
     private func stopBalance() {
         pauseMotion()
         timer?.cancel(); timer = nil
+        timeOutsideTolerance = 0
         steadyTime = 0
     }
 

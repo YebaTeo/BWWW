@@ -5,13 +5,21 @@ struct NgoredActivitySurface: View {
     @Environment(ActivityCardState.self) private var card
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
-    @State private var showsTouchTargets = false
     @Environment(\.scenePhase) private var scenePhase
     @State private var swingCount = 0
     @State private var struckWeed: Int?
 
     private var isWeeding: Bool {
         model.step == .weeding || model.step == .secondWeeding
+    }
+
+    private var isCycling: Bool {
+        model.step == .cycles || model.step == .finalCycles
+    }
+
+    private var showsGrowthMessage: Bool {
+        isCycling || model.step == .rain || model.step == .finalRain ||
+            (model.step == .initialRain && model.initialRainRunning)
     }
 
     private var currentWeedTargets: Range<Int> {
@@ -49,7 +57,7 @@ struct NgoredActivitySurface: View {
                     scene: model.scene,
                     targets: currentWeedTargets,
                     removed: model.removed,
-                    isVisible: isWeeding && scenePhase == .active,
+                    isVisible: isWeeding && card.mode == .hidden && scenePhase == .active,
                     onStrike: strike
                 )
                 .frame(width: geometry.size.width, height: geometry.size.height)
@@ -70,7 +78,7 @@ struct NgoredActivitySurface: View {
                                     .accessibilityIdentifier("ngored.rice.feedback")
                             }
                         }
-                        if model.needsTouchTargets || voiceOverEnabled || showsTouchTargets {
+                        if model.needsTouchTargets || voiceOverEnabled {
                             ScrollView(.horizontal) {
                                 HStack(spacing: 8) {
                                     ForEach(Array(currentWeedTargets), id: \.self) { index in
@@ -82,9 +90,6 @@ struct NgoredActivitySurface: View {
                                     }
                                 }
                             }
-                        } else {
-                            Button("Gunakan tombol target") { showsTouchTargets = true }
-                                .font(.caption.weight(.semibold))
                         }
                     }
                 }
@@ -102,16 +107,40 @@ struct NgoredActivitySurface: View {
                 }
                 if card.mode == .hidden, model.session.isActive,
                    !model.scene.loadingAssets, model.scene.assetError == nil {
-                    Button(action: model.recenterLook) {
-                        Label("Pusatkan", systemImage: "scope")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 44)
-                            .background(Color.brown.opacity(0.85), in: Capsule())
+                    if showsGrowthMessage {
+                        ActivityCardLayout(placement: .bottom, sceneInsets: sceneInsets) {
+                            ActivityCardPanel(passesTouchesThrough: true) {
+                                Text("Hujan telah membasahi *huma*. Lihatlah semua *pare* yang ditanam semakin bertumbuh!")
+                            }
+                        }
+                        .allowsHitTesting(false)
                     }
-                    .accessibilityLabel("Pusatkan pandangan")
-                    .accessibilityIdentifier("ngored.recenter")
+                    HStack(spacing: 8) {
+                        Button(action: model.recenterLook) {
+                            Label("Pusatkan", systemImage: "scope")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 44)
+                                .background(Color.brown.opacity(0.85), in: Capsule())
+                        }
+                        .accessibilityLabel("Pusatkan pandangan")
+                        .accessibilityIdentifier("ngored.recenter")
+                        if isCycling {
+                            Button {
+                                model.scene.ngoredFastForward.toggle()
+                            } label: {
+                                Label(model.scene.ngoredFastForward ? "3×" : "Percepat", systemImage: "forward.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 44)
+                                    .background(Color.brown.opacity(0.85), in: Capsule())
+                            }
+                            .accessibilityLabel(model.scene.ngoredFastForward ? "Kembali ke kecepatan normal" : "Percepat animasi tiga kali")
+                            .accessibilityIdentifier("ngored.fastForward")
+                        }
+                    }
                     .padding(.top, sceneInsets.top)
                     .padding(.trailing, sceneInsets.trailing + 20)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
